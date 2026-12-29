@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+# NOTE: release/ is intentionally NOT ignored at the top level for the
+# pre-built installer, but intermediate builder output is cleaned below.
+release/win-unpacked/
+release/builder-debug.yaml
+release/*.blockmap
+release/*.zip
