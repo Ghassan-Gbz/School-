@@ -1,0 +1,148 @@
+# School Management System - CI / Windows EXE build
+#
+# What this workflow does
+#   1. check      : syntax-checks the desktop shell and the embedded app script (Linux)
+#   2. build-win  : builds the Windows installer (Setup .exe) and a portable .exe (Windows)
+#                   - silently installs the Setup .exe to a temp folder and launches the app
+#                     to make sure it really starts on a Windows PC
+#                   - uploads both .exe files as workflow artifacts
+#   3. release    : on a version tag (for example v1.0.1) publishes the .exe files
+#                   as a GitHub Release so they can be downloaded and installed on any PC
+#
+# How to get the EXE
+#   - Every push / pull request: Actions tab > this run > Artifacts > download the .exe
+#   - To publish a release:     git tag v1.0.1 && git push origin v1.0.1
+
+name: Build Windows EXE
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check source (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies (skip Electron binary, not needed for checks)
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci
+
+      - name: Syntax-check the desktop shell
+        run: node --check electron/main.js
+
+      - name: Syntax-check the embedded application script
+        run: |
+          node -e "const fs=require('fs');const h=fs.readFileSync('app/index.html','utf8');const s=[...h.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);if(!s.length){throw new Error('no script found')};fs.writeFileSync('app-script.check.js',s.join('\n;\n'))"
+          node --check app-script.check.js
+
+      - name: Verify required files exist
+        run: |
+          test -f app/index.html
+          test -f build/icon.ico
+          test -f electron/main.js
+          test -f package.json
+
+  build-win:
+    name: Build Windows EXE
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies (Electron + electron-builder)
+        run: npm ci
+
+      - name: Build installer (Setup .exe) and portable .exe
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm run dist:win
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+          npm run dist:win-portable
+          if ($LASTEXITCODE -ne 0) { throw "Portable build failed" }
+
+      - name: Check built files
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path dist -Filter *.exe
+          if (-not $files) { throw "No .exe files were produced" }
+          foreach ($f in $files) {
+            $mb = [math]::Round($f.Length / 1MB, 1)
+            Write-Host "Built: $($f.Name)  ($mb MB)"
+            if ($f.Length -lt 20MB) { throw "$($f.Name) is unexpectedly small" }
+          }
+
+      - name: Smoke test - silently install and launch the app
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path dist -Filter "*Setup*.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Setup .exe not found" }
+          $target = Join-Path $env:RUNNER_TEMP 'SMS-Install-Test'
+          Write-Host "Installing $($setup.Name) to $target"
+          $inst = Start-Process -FilePath $setup.FullName -ArgumentList '/S', "/D=$target" -PassThru -Wait
+          if ($inst.ExitCode -ne 0) { throw "Silent install failed with exit code $($inst.ExitCode)" }
+          $exe = Join-Path $target 'School Management System.exe'
+          if (-not (Test-Path $exe)) { throw "Installed app not found at $exe" }
+          $app = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 25
+          if ($app.HasExited) { throw "The app closed right after starting (exit code $($app.ExitCode))" }
+          Write-Host "App started and stayed running - smoke test passed"
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 3
+          Start-Process -FilePath (Join-Path $target 'Uninstall School Management System.exe') -ArgumentList '/S' -Wait -ErrorAction SilentlyContinue
+
+      - name: Upload installer and portable EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: School-Management-System-Windows
+          path: |
+            dist/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build-win
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: School-Management-System-Windows
+          path: release-files
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "School Management System $TAG" --generate-notes
+          gh release upload "$TAG" release-files/*.exe --clobber
