@@ -1,0 +1,61 @@
+{
+  "name": "school-management-system",
+  "productName": "School Management System",
+  "version": "1.0.1",
+  "description": "Offline desktop School Management System (fees, students, attendance, exams, reports, books, backups).",
+  "author": "School Management System",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:win-portable": "electron-builder --win portable --x64",
+    "dist": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "36.9.5",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.school.managementsystem",
+    "productName": "School Management System",
+    "copyright": "Copyright © 2027",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "app/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "School-Management-System-Setup-${version}.${ext}",
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "School Management System",
+      "uninstallDisplayName": "School Management System",
+      "deleteAppDataOnUninstall": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "School-Management-System-Portable-${version}.${ext}"
+    }
+  }
+}
